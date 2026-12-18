@@ -1,206 +1,95 @@
 import { useEffect, useState } from "react";
+import axios from "axios";
 
-const API = "http://localhost:5000";
+const API = "http://localhost:5000/api";
 
 export default function App() {
   const [file, setFile] = useState(null);
   const [title, setTitle] = useState("");
-  const [documentType, setDocumentType] = useState("ACT");
-  const [documents, setDocuments] = useState([]);
+  const [url, setUrl] = useState("");
   const [question, setQuestion] = useState("");
-  const [answer, setAnswer] = useState(null);
-  const [loadingUpload, setLoadingUpload] = useState(false);
-  const [loadingQuestion, setLoadingQuestion] = useState(false);
+  const [answer, setAnswer] = useState("");
+  const [sources, setSources] = useState([]);
+  const [documents, setDocuments] = useState([]);
+  const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
 
   async function loadDocuments() {
-    try {
-      const response = await fetch(`${API}/api/documents`);
-      const data = await response.json();
-      if (response.ok) setDocuments(data.documents || []);
-    } catch {
-      setNotice("Cannot reach backend. Start the backend server first.");
-    }
+    try { const { data } = await axios.get(`${API}/documents`); setDocuments(data); }
+    catch { setNotice("Cannot connect to backend. Start MongoDB and the backend server."); }
   }
+  useEffect(() => { loadDocuments(); }, []);
 
-  useEffect(() => {
-    loadDocuments();
-  }, []);
-
-  async function handleUpload(event) {
-    event.preventDefault();
-    if (!file) {
-      setNotice("Choose a PDF or HTML document first.");
-      return;
-    }
-
+  async function upload(e) {
+    e.preventDefault();
+    if (!file) return setNotice("Choose a .txt or .md legal document first.");
     const form = new FormData();
     form.append("document", file);
-    form.append("title", title.trim() || file.name);
-    form.append("documentType", documentType);
-
-    setLoadingUpload(true);
-    setNotice("");
+    form.append("sourceTitle", title);
+    form.append("sourceUrl", url);
+    setBusy(true); setNotice("");
     try {
-      const response = await fetch(`${API}/api/documents/upload`, {
-        method: "POST",
-        body: form
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Upload failed.");
-      setNotice(`${data.message} Extracted sections: ${data.extractedSections}.`);
-      setFile(null);
-      setTitle("");
-      event.target.reset();
-      await loadDocuments();
-    } catch (error) {
-      setNotice(error.message);
-    } finally {
-      setLoadingUpload(false);
-    }
+      const { data } = await axios.post(`${API}/documents`, form);
+      setNotice(`${data.message} Created ${data.chunksCreated} chunks; embeddings: ${data.embeddingsCreated}.`);
+      setFile(null); e.target.reset(); setTitle(""); setUrl(""); loadDocuments();
+    } catch (err) { setNotice(err.response?.data?.message || "Upload failed."); }
+    finally { setBusy(false); }
   }
 
-  async function handleAsk(event) {
-    event.preventDefault();
+  async function ask(e) {
+    e.preventDefault();
     if (!question.trim()) return;
-
-    setLoadingQuestion(true);
-    setAnswer(null);
+    setBusy(true); setAnswer(""); setSources([]); setNotice("");
     try {
-      const response = await fetch(`${API}/api/questions/ask`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question })
-      });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.message || "Question failed.");
-      setAnswer(data);
-    } catch (error) {
-      setAnswer({
-        found: false,
-        answer: error.message,
-        sources: []
-      });
-    } finally {
-      setLoadingQuestion(false);
-    }
+      const { data } = await axios.post(`${API}/chat`, { question });
+      setAnswer(data.answer); setSources(data.sources || []);
+    } catch (err) { setNotice(err.response?.data?.message || "Question failed."); }
+    finally { setBusy(false); }
   }
 
-  return (
-    <main className="page">
-      <header className="hero">
-        <p className="eyebrow">INDIAN IT & DATA PROTECTION LAW</p>
-        <h1>Legal Research Assistant</h1>
-        <p>Search your uploaded legal documents and inspect the source text.</p>
-      </header>
+  async function remove(filename) {
+    if (!confirm(`Delete all chunks for ${filename}?`)) return;
+    try { await axios.delete(`${API}/documents/${encodeURIComponent(filename)}`); loadDocuments(); }
+    catch { setNotice("Could not delete document."); }
+  }
 
-      {notice && <div className="notice" role="status">{notice}</div>}
-
-      <section className="card">
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">CORPUS</p>
-            <h2>Document library</h2>
-          </div>
-          <span className="count">{documents.length} uploaded</span>
-        </div>
-
-        <form onSubmit={handleUpload} className="upload-form">
-          <label>
-            Document title
-            <input
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              placeholder="e.g. Digital Personal Data Protection Act, 2023"
-            />
-          </label>
-
-          <label>
-            Document type
-            <select value={documentType} onChange={(event) => setDocumentType(event.target.value)}>
-              <option value="ACT">Act</option>
-              <option value="RULES">Rules</option>
-            </select>
-          </label>
-
-          <label>
-            PDF or HTML file
-            <input
-              type="file"
-              accept=".pdf,.html,.htm,application/pdf,text/html"
-              onChange={(event) => setFile(event.target.files?.[0] || null)}
-            />
-          </label>
-
-          <button disabled={loadingUpload}>
-            {loadingUpload ? "Uploading and parsing…" : "Upload document"}
-          </button>
-        </form>
-
-        {documents.length > 0 ? (
-          <ul className="document-list">
-            {documents.map((document) => (
-              <li key={document._id}>
-                <div>
-                  <strong>{document.title}</strong>
-                  <small>{document.fileName} · {document.documentType}</small>
-                </div>
-                <span className={`status ${document.status}`}>{document.status}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="muted">No documents uploaded yet.</p>
-        )}
-      </section>
-
-      <section className="card">
-        <p className="eyebrow">RESEARCH</p>
-        <h2>Ask a legal question</h2>
-        <form onSubmit={handleAsk}>
-          <label>
-            Your question
-            <textarea
-              value={question}
-              onChange={(event) => setQuestion(event.target.value)}
-              placeholder="What does the DPDP Act say about consent?"
-              rows="4"
-            />
-          </label>
-          <button disabled={loadingQuestion || !question.trim()}>
-            {loadingQuestion ? "Searching and asking Ollama…" : "Ask question"}
-          </button>
-        </form>
-      </section>
-
-      {answer && (
-        <section className="card answer-card">
-          <div className="section-heading">
-            <h2>Research response</h2>
-            <span className={`status ${answer.found ? "ready" : "failed"}`}>
-              {answer.found ? "Sources retrieved" : "Not found"}
-            </span>
-          </div>
-          <p className="answer-text">{answer.answer}</p>
-          {typeof answer.latencyMs === "number" && (
-            <small className="muted">Request time: {answer.latencyMs} ms</small>
-          )}
-
-          <h3>Retrieved legal text</h3>
-          {answer.sources?.length ? answer.sources.map((source) => (
-            <article className="source" key={source.sectionId}>
-              <h4>{source.documentTitle}</h4>
-              <strong>Section {source.sectionNumber}: {source.heading}</strong>
-              <p>{source.originalText}</p>
-            </article>
-          )) : <p className="muted">No supporting sections were retrieved.</p>}
-        </section>
-      )}
-
-      <footer>
-        Day 1 prototype · Verify every extracted provision against the official source.
-        This tool is not legal advice.
-      </footer>
-    </main>
-  );
+  return <main className="shell">
+    <header>
+      <div className="eyebrow">INDIAN IT & DATA PROTECTION LAW</div>
+      <h1>Cited Legal Research Assistant</h1>
+      <p>Search your uploaded legal materials and review answers alongside their source excerpts.</p>
+    </header>
+    <div className="notice">Research support only — not legal advice. Verify legislation, amendments, commencement dates and official sources before relying on any result.</div>
+    {notice && <div className="status">{notice}</div>}
+    <section className="panel">
+      <h2>1. Add legal source documents</h2>
+      <p className="muted">Upload text or Markdown files that you have obtained from reliable sources. PDF support is not included in this starter version.</p>
+      <form onSubmit={upload} className="upload">
+        <label>Document file (.txt or .md)<input type="file" accept=".txt,.md,text/plain,text/markdown" onChange={e => setFile(e.target.files[0])} /></label>
+        <label>Source title<input value={title} onChange={e => setTitle(e.target.value)} placeholder="e.g. Information Technology Act, 2000" /></label>
+        <label>Official source URL (optional)<input value={url} onChange={e => setUrl(e.target.value)} placeholder="https://..." /></label>
+        <button disabled={busy}>{busy ? "Please wait..." : "Upload and process"}</button>
+      </form>
+    </section>
+    <section className="panel">
+      <h2>2. Ask a question</h2>
+      <form onSubmit={ask}>
+        <textarea value={question} onChange={e => setQuestion(e.target.value)} placeholder="Ask a question based on the documents you uploaded..." rows="3" />
+        <button disabled={busy}>{busy ? "Searching..." : "Research question"}</button>
+      </form>
+      {answer && <div className="answer"><h3>Answer</h3><p>{answer}</p></div>}
+      {sources.length > 0 && <div className="sources"><h3>Retrieved sources</h3>{sources.map(s => <article className="source" key={`${s.filename}-${s.chunk}`}>
+        <strong>{s.label}: {s.title}</strong><small>{s.filename} · chunk {s.chunk} · relevance {s.score}</small>
+        <p>{s.excerpt}</p>{s.url && <a href={s.url} target="_blank" rel="noreferrer">Open source</a>}
+      </article>)}</div>}
+    </section>
+    <section className="panel">
+      <h2>3. Your document library</h2>
+      {documents.length === 0 ? <p className="muted">No documents uploaded yet.</p> : documents.map(d => <div className="doc" key={d._id}>
+        <span><strong>{d.sourceTitle || d._id}</strong><small>{d._id} · {d.chunks} chunks</small></span>
+        <button className="secondary" onClick={() => remove(d._id)}>Delete</button>
+      </div>)}
+    </section>
+    <footer>Use primary legal materials and check that each source is current. The system may miss relevant documents or retrieve incomplete passages.</footer>
+  </main>;
 }
